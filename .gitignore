@@ -1,0 +1,19 @@
+# Node — only used for the offline calibration fitting, not by the machine
+node_modules/
+
+# Arduino libraries pulled from Library Manager, not part of this project
+libraries/
+
+# Editor / tooling
+.claude/
+.theia/
+.vscode/
+build/
+
+# The report is published as a PDF in docs/report/; the editable source is not
+*.docx
+
+# OS cruft
+.DS_Store
+Thumbs.db
+desktop.ini

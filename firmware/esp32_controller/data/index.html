@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+<title>PaintMixer</title>
+<!--
+  Mixbox + search engine. Target color + volume -> ml of C,M,Y,K,W.
+  Single self-contained file; mixbox.js bundled locally so it runs fully
+  offline (PC and ESP32 WiFi AP).
+  Sends the recipe to the ESP32 with:  GET /recipe?C=..&M=..&Y=..&K=..&W=..
+-->
+<script src="mixbox.js"></script>
+<style>
+  :root {
+    --bg: #0b0d11; --bg2: #12151c; --panel: #181c24; --panel2: #1f242e;
+    --line: #2a313d; --text: #eef1f6; --muted: #8d94a3; --faint: #5b6373;
+    --accent: #6aa0ff; --good: #5fd39a; --warn: #ffc56b; --bad: #ff7b7b; --radius: 16px;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    color: var(--text);
+    background:
+      radial-gradient(1200px 700px at 10% -10%, #1b2236 0%, transparent 55%),
+      radial-gradient(1000px 600px at 105% -5%, #241a3a 0%, transparent 52%),
+      var(--bg);
+    background-attachment: fixed; -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 660px; margin: 0 auto; padding: 30px 18px 70px; }
+
+  header { display: flex; align-items: center; gap: 14px; margin-bottom: 22px; }
+  .logo {
+    width: 46px; height: 46px; border-radius: 14px; flex: none; position: relative;
+    background: conic-gradient(from 0deg, #6aa0ff, #8b7dff, #ff7bb0, #ffc56b, #5fd39a, #6aa0ff);
+    box-shadow: 0 8px 26px -8px #6aa0ff99, inset 0 0 0 1px #ffffff22; animation: spin 14s linear infinite;
+  }
+  .logo::after { content: ""; position: absolute; inset: 6px; border-radius: 9px; background: var(--bg2); box-shadow: inset 0 0 0 1px #ffffff10; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  header h1 { font-size: 22px; margin: 0; letter-spacing: -.3px; font-weight: 680; }
+  header p { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+
+  .card {
+    background: linear-gradient(180deg, var(--panel) 0%, var(--bg2) 100%);
+    border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 20px; margin-bottom: 16px; box-shadow: 0 12px 34px -24px #000;
+    animation: fadeup .4s ease both;
+  }
+  @keyframes fadeup { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  .card h2 { font-size: 11px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--faint); margin: 0 0 16px; font-weight: 600; }
+
+  /* custom color picker (identical on phone + PC) */
+  .sv {
+    position: relative; width: 100%; height: 170px; border-radius: 14px; cursor: crosshair;
+    touch-action: none; box-shadow: inset 0 0 0 1px #ffffff14;
+  }
+  .hue {
+    position: relative; width: 100%; height: 18px; border-radius: 10px; margin-top: 14px;
+    cursor: pointer; touch-action: none;
+    background: linear-gradient(to right, #f00 0%, #ff0 17%, #0f0 33%, #0ff 50%, #00f 67%, #f0f 83%, #f00 100%);
+  }
+  .sv-handle, .hue-handle {
+    position: absolute; width: 20px; height: 20px; border-radius: 50%;
+    border: 2px solid #fff; box-shadow: 0 0 0 1px #00000066, 0 2px 6px #00000088;
+    transform: translate(-50%, -50%); pointer-events: none;
+  }
+  .hue-handle { top: 50%; }
+  .swatch-mini { width: 46px; height: 46px; border-radius: 11px; flex: none; box-shadow: inset 0 0 0 1px #ffffff22; }
+  .field-row { display: flex; gap: 11px; flex-wrap: wrap; align-items: flex-end; }
+  .field { display: flex; flex-direction: column; gap: 6px; }
+  label { font-size: 11px; color: var(--muted); font-weight: 500; letter-spacing: .2px; }
+  input[type=text], input[type=number] {
+    background: #0e1116; border: 1px solid var(--line); color: var(--text); border-radius: 10px; padding: 10px 12px;
+    font-size: 14px; transition: border-color .15s, box-shadow .15s; font-variant-numeric: tabular-nums;
+  }
+  input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px #6aa0ff22; }
+  input.hex { width: 116px; letter-spacing: .5px; }
+  input.rgb { width: 62px; }
+  input.vol { width: 92px; }
+
+  .go {
+    margin-top: 4px; width: 100%;
+    background: linear-gradient(110deg, #7aabff, #6f8cf6 45%, #8b7dff); color: #06122b;
+    border: none; font-weight: 680; font-size: 15px; letter-spacing: .2px; border-radius: 12px; padding: 13px; cursor: pointer;
+    box-shadow: 0 10px 22px -10px #6aa0ffaa; transition: transform .08s, filter .15s;
+  }
+  .go:hover { filter: brightness(1.07); }
+  .go:active { transform: translateY(1px); }
+  .go:disabled { opacity: .55; cursor: default; filter: grayscale(.3); }
+
+  #result { display: none; }
+  .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px; }
+  .swatch { border-radius: 13px; height: 116px; position: relative; overflow: hidden; box-shadow: inset 0 0 0 1px #ffffff14; transition: background .35s; }
+  .swatch .tag { position: absolute; left: 10px; top: 10px; font-size: 10px; letter-spacing: 1px; text-transform: uppercase; font-weight: 600; color: #fff; background: #00000055; padding: 3px 8px; border-radius: 20px; backdrop-filter: blur(3px); }
+  .swatch .hexlbl { position: absolute; right: 10px; bottom: 10px; font-size: 12px; font-weight: 600; color: #fff; background: #00000055; padding: 3px 8px; border-radius: 6px; backdrop-filter: blur(3px); font-variant-numeric: tabular-nums; }
+  .quality { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; padding: 12px 14px; background: var(--panel2); border: 1px solid var(--line); border-radius: 12px; }
+  .badge { font-size: 12px; font-weight: 700; letter-spacing: .3px; padding: 5px 11px; border-radius: 20px; text-transform: uppercase; }
+  .badge.good { background: #1c3a2c; color: var(--good); box-shadow: inset 0 0 0 1px #5fd39a40; }
+  .badge.fair { background: #3a3320; color: var(--warn); box-shadow: inset 0 0 0 1px #ffc56b40; }
+  .badge.poor { background: #3a2424; color: var(--bad); box-shadow: inset 0 0 0 1px #ff7b7b40; }
+  .quality .de { color: var(--muted); font-size: 13px; }
+  .quality .de b { color: var(--text); font-variant-numeric: tabular-nums; }
+
+  .recipe { display: flex; flex-direction: column; gap: 2px; }
+  .rrow { display: grid; grid-template-columns: 30px 1fr 60px; align-items: center; gap: 12px; padding: 9px 6px; border-radius: 9px; }
+  .rrow:hover { background: #ffffff06; }
+  .rkey { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; }
+  .chip { width: 15px; height: 15px; border-radius: 4px; box-shadow: inset 0 0 0 1px #ffffff22; flex: none; }
+  .rname { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+  .rname .nm { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bar { height: 7px; border-radius: 5px; background: #ffffff10; overflow: hidden; }
+  .bar > i { display: block; height: 100%; border-radius: 5px; transition: width .5s cubic-bezier(.2,.7,.2,1); }
+  .rml { text-align: right; font-weight: 650; font-variant-numeric: tabular-nums; font-size: 15px; }
+  .rml.zero { color: var(--faint); font-weight: 500; }
+  .rml small { font-size: 11px; color: var(--faint); font-weight: 500; }
+  .totalrow { display: flex; justify-content: space-between; margin-top: 12px; padding-top: 13px; border-top: 1px solid var(--line); font-size: 14px; }
+  .totalrow span { color: var(--muted); }
+  .totalrow b { font-variant-numeric: tabular-nums; }
+  .note { display: flex; gap: 9px; align-items: flex-start; color: var(--warn); font-size: 13px; margin-top: 12px; line-height: 1.45; }
+  .note svg { flex: none; margin-top: 2px; }
+
+  .send {
+    margin-top: 16px; width: 100%; display: flex; align-items: center; justify-content: center; gap: 8px;
+    background: linear-gradient(110deg, #34d399, #2bb98a); color: #03241a;
+    border: none; border-radius: 12px; padding: 14px; font-size: 15px; font-weight: 700; cursor: pointer;
+    box-shadow: 0 10px 22px -12px #34d39988; transition: transform .08s, filter .15s, opacity .2s;
+  }
+  .send:hover { filter: brightness(1.06); }
+  .send:active { transform: translateY(1px); }
+  .send:disabled { opacity: .45; cursor: default; filter: grayscale(.4); box-shadow: none; }
+  .cancel {
+    margin-top: 10px; width: 100%;
+    background: linear-gradient(110deg, #ff7b7b, #f0606e); color: #2a0608;
+    border: none; border-radius: 12px; padding: 13px; font-size: 15px; font-weight: 700; cursor: pointer;
+    box-shadow: 0 10px 22px -12px #ff7b7b88; transition: filter .15s, transform .08s;
+  }
+  .cancel:hover { filter: brightness(1.06); }
+  .cancel:active { transform: translateY(1px); }
+  .sendstatus { font-size: 13px; margin-top: 10px; min-height: 18px; line-height: 1.4; }
+  .sendstatus.ok { color: var(--good); }
+  .sendstatus.err { color: var(--bad); }
+  .sendstatus.busy { color: var(--warn); }
+
+  .hint { color: var(--faint); font-size: 12px; line-height: 1.5; }
+  .bases { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .basechip { display: flex; align-items: center; gap: 8px; font-size: 12px; background: var(--panel2); border: 1px solid var(--line); border-radius: 20px; padding: 5px 11px 5px 6px; }
+  .basechip .chip { width: 18px; height: 18px; border-radius: 50%; }
+  .basechip .bk { color: var(--text); font-weight: 600; }
+  .basechip .bn { color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo"></div>
+    <div>
+      <h1>PaintMixer</h1>
+      <p>Target color → recipe · Mixbox engine</p>
+    </div>
+  </header>
+
+  <div class="card">
+    <h2>Target color</h2>
+    <div class="sv" id="sv"><div class="sv-handle" id="svh"></div></div>
+    <div class="hue" id="hue"><div class="hue-handle" id="hueh"></div></div>
+    <div class="field-row" style="margin-top:16px; align-items:flex-end;">
+      <div class="swatch-mini" id="swatchMini"></div>
+      <div class="field"><label>Hex</label><input type="text" class="hex" id="hex" value="#3a7d44" maxlength="7" /></div>
+      <div class="field"><label>R</label><input type="number" class="rgb" id="r" min="0" max="255" value="58" /></div>
+      <div class="field"><label>G</label><input type="number" class="rgb" id="g" min="0" max="255" value="125" /></div>
+      <div class="field"><label>B</label><input type="number" class="rgb" id="b" min="0" max="255" value="68" /></div>
+    </div>
+    <div class="field-row" style="margin-top:13px;">
+      <div class="field"><label>Total volume (ml)</label><input type="number" class="vol" id="vol" min="20" max="500" value="100" /></div>
+    </div>
+    <button class="go" id="go" style="margin-top:16px;">Compute recipe</button>
+  </div>
+
+  <div class="card" id="result">
+    <h2>Result</h2>
+    <div class="compare">
+      <div class="swatch" id="sw-target"><span class="tag">Target</span><span class="hexlbl" id="hex-target"></span></div>
+      <div class="swatch" id="sw-mixed"><span class="tag">Predicted</span><span class="hexlbl" id="hex-mixed"></span></div>
+    </div>
+    <div class="quality"><span class="badge" id="badge"></span><span class="de">Color accuracy &nbsp;·&nbsp; ΔE <b id="de"></b></span></div>
+    <div class="recipe" id="recipe"></div>
+    <div class="totalrow"><span>Total dispensed</span><b id="total"></b></div>
+    <div id="notes"></div>
+    <button class="send" id="send"><span>Send recipe to machine</span> ▸</button>
+    <button class="cancel" id="cancel" style="display:none">Cancel (5)</button>
+    <div class="sendstatus" id="sendstatus"></div>
+  </div>
+
+  <div class="card">
+    <h2>Base paints</h2>
+    <div class="hint">Measured masstone of each Pébéo Studio paint. Calibrate from real mixes to improve mix accuracy.</div>
+    <div class="bases" id="bases"></div>
+  </div>
+</div>
+
+<script>
+// ---------------------------------------------------------------------------
+// Pébéo Studio paints (CMYKW), PLAIN paint (no water).
+// rgb = measured masstone from the first white-balanced swatch photo
+//       (white paper = 255,255,255). No tinting-strength weighting.
+// ---------------------------------------------------------------------------
+const BASES = [
+  { key: "C", name: "Cyan Primary (PB15:3+PW6)",     rgb: [4, 39, 95] },
+  { key: "M", name: "Magenta Primary (PV19+PR146)",  rgb: [125, 10, 30] },
+  { key: "Y", name: "Lemon Yellow (PW6+PY111)",      rgb: [225, 206, 68] },
+  { key: "K", name: "Mars Black (PBk7+PBk11)",       rgb: [8, 8, 8] },
+  { key: "W", name: "Titanium White (PW6)",          rgb: [222, 224, 213] },
+];
+
+const MIN_TOTAL_ML = 50;   // accuracy limits from helper.md
+const MIN_COLOR_ML = 2;
+
+// --- color utilities -------------------------------------------------------
+function hexToRgb(h){ h=(h||'').replace('#',''); if(h.length===3) h=h.split('').map(c=>c+c).join(''); if(h.length!==6) return [0,0,0]; return [parseInt(h.slice(0,2),16),parseInt(h.slice(2,4),16),parseInt(h.slice(4,6),16)]; }
+function rgbToHex([r,g,b]){ return '#'+[r,g,b].map(v=>Math.round(Math.max(0,Math.min(255,v))).toString(16).padStart(2,'0')).join(''); }
+function srgbToLinear(c){ c/=255; return c<=0.04045 ? c/12.92 : Math.pow((c+0.055)/1.055,2.4); }
+function rgbToLab([r,g,b]){
+  const R=srgbToLinear(r),G=srgbToLinear(g),B=srgbToLinear(b);
+  let x=(R*0.4124+G*0.3576+B*0.1805)/0.95047, y=(R*0.2126+G*0.7152+B*0.0722), z=(R*0.0193+G*0.1192+B*0.9505)/1.08883;
+  const f=t=> t>0.008856 ? Math.cbrt(t) : (7.787*t)+16/116; x=f(x); y=f(y); z=f(z);
+  return [116*y-16, 500*(x-y), 200*(y-z)];
+}
+function deltaE(a,b){ const A=rgbToLab(a),B=rgbToLab(b); return Math.hypot(A[0]-B[0],A[1]-B[1],A[2]-B[2]); }
+
+// --- Mixbox forward model --------------------------------------------------
+const baseLatents = BASES.map(p => mixbox.rgbToLatent(p.rgb));
+function mixToRgb(weights){
+  const L = baseLatents[0].map(()=>0);
+  for (let i=0;i<weights.length;i++){ const zi=baseLatents[i]; for(let j=0;j<L.length;j++) L[j]+=weights[i]*zi[j]; }
+  return mixbox.latentToRgb(L);
+}
+function fallbackWeights([r,g,b]){
+  const R=r/255,G=g/255,B=b/255; const K=1-Math.max(R,G,B); const denom=(1-K)||1e-6;
+  const C=(1-R-K)/denom, M=(1-G-K)/denom, Y=(1-B-K)/denom;
+  let w=[Math.max(0,C),Math.max(0,M),Math.max(0,Y),Math.max(0,K),0];
+  if (w.reduce((a,c)=>a+c,0)<1e-3) w=[0,0,0,0,1];
+  return normalize(w);
+}
+function normalize(w){ const s=w.reduce((a,c)=>a+c,0)||1; return w.map(x=>x/s); }
+function searchRecipe(target){
+  let best=null,bestErr=Infinity;
+  const seeds=[ fallbackWeights(target), [1,1,1,1,1], [0,0,0,0,1] ];
+  for (let s=0;s<6;s++) seeds.push(normalize(Array.from({length:5},()=>Math.random())));
+  for (const seed of seeds){
+    let w=normalize(seed.slice()), err=deltaE(mixToRgb(w),target), step=0.35;
+    for (let iter=0; iter<400; iter++){
+      let improved=false;
+      for (let i=0;i<5;i++) for (const d of [step,-step]){
+        const cand=w.slice(); cand[i]=Math.max(0,cand[i]+d); const cw=normalize(cand);
+        const e=deltaE(mixToRgb(cw),target); if (e<err-1e-4){ w=cw; err=e; improved=true; }
+      }
+      if (!improved){ step*=0.6; if (step<0.002) break; }
+    }
+    if (err<bestErr){ bestErr=err; best=w; }
+  }
+  return { weights:best, err:bestErr };
+}
+function weightsToMl(weights, volume){
+  let ml = weights.map(w => w*volume);
+  let kept = ml.map(v => v>=MIN_COLOR_ML ? v : 0);
+  const keptSum = kept.reduce((a,c)=>a+c,0);
+  if (keptSum>0) kept = kept.map(v => v/keptSum*volume);
+  return kept;
+}
+
+// --- UI wiring -------------------------------------------------------------
+const el = id => document.getElementById(id);
+let lastMl = null;
+let countdownTimer = null;   // 5s cancel window before the recipe is sent
+
+// --- Custom HSV color picker (identical behaviour on phone + PC) -----------
+const sv=el('sv'), svh=el('svh'), hue=el('hue'), hueh=el('hueh');
+let H=0, S=1, V=1;   // current hue/saturation/value
+
+function rgbToHsv(r,g,b){
+  r/=255; g/=255; b/=255;
+  const mx=Math.max(r,g,b), mn=Math.min(r,g,b), d=mx-mn; let h=0;
+  if (d){ if(mx===r) h=((g-b)/d)%6; else if(mx===g) h=(b-r)/d+2; else h=(r-g)/d+4; h*=60; if(h<0)h+=360; }
+  return [h, mx===0?0:d/mx, mx];
+}
+function hsvToRgb(h,s,v){
+  const c=v*s, x=c*(1-Math.abs((h/60)%2-1)), m=v-c; let r,g,b;
+  if(h<60)[r,g,b]=[c,x,0]; else if(h<120)[r,g,b]=[x,c,0]; else if(h<180)[r,g,b]=[0,c,x];
+  else if(h<240)[r,g,b]=[0,x,c]; else if(h<300)[r,g,b]=[x,0,c]; else [r,g,b]=[c,0,x];
+  return [Math.round((r+m)*255), Math.round((g+m)*255), Math.round((b+m)*255)];
+}
+function setInputs(rgb){
+  el('r').value=rgb[0]; el('g').value=rgb[1]; el('b').value=rgb[2];
+  el('hex').value=rgbToHex(rgb); el('swatchMini').style.background=rgbToHex(rgb);
+}
+function paintPicker(){
+  sv.style.background=`linear-gradient(to top,#000,rgba(0,0,0,0)),linear-gradient(to right,#fff,hsl(${H},100%,50%))`;
+  svh.style.left=(S*100)+'%'; svh.style.top=((1-V)*100)+'%';
+  hueh.style.left=(H/360*100)+'%';
+}
+function fromHsv(){ setInputs(hsvToRgb(H,S,V)); paintPicker(); }
+function fromRgb(rgb){ rgb=rgb.map(v=>Math.max(0,Math.min(255,v||0))); [H,S,V]=rgbToHsv(rgb[0],rgb[1],rgb[2]); setInputs(rgb); paintPicker(); }
+
+function makeDrag(elm, handler){
+  const onMove = e => { handler(e); e.preventDefault(); };
+  elm.addEventListener('pointerdown', e => { elm.setPointerCapture(e.pointerId); handler(e); elm.addEventListener('pointermove', onMove); });
+  elm.addEventListener('pointerup',     e => { try{elm.releasePointerCapture(e.pointerId);}catch(_){} elm.removeEventListener('pointermove', onMove); });
+  elm.addEventListener('pointercancel', () => elm.removeEventListener('pointermove', onMove));
+}
+makeDrag(sv, e => {
+  const r=sv.getBoundingClientRect();
+  S=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width));
+  V=1-Math.max(0,Math.min(1,(e.clientY-r.top)/r.height));
+  fromHsv();
+});
+makeDrag(hue, e => {
+  const r=hue.getBoundingClientRect();
+  H=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*360;
+  fromHsv();
+});
+el('hex').addEventListener('input', () => {
+  const v=el('hex').value.trim();
+  if (/^#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(v)) fromRgb(hexToRgb(v));
+});
+['r','g','b'].forEach(id => el(id).addEventListener('input', () => fromRgb([+el('r').value,+el('g').value,+el('b').value])));
+
+fromRgb(hexToRgb('#3a7d44'));   // initial color
+
+el('bases').innerHTML = BASES.map(b =>
+  `<div class="basechip"><span class="chip" style="background:${rgbToHex(b.rgb)}"></span><span class="bk">${b.key}</span><span class="bn">${b.name}</span></div>`
+).join('');
+
+const WARN_ICON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>';
+
+el('go').addEventListener('click', () => {
+  const target=[+el('r').value,+el('g').value,+el('b').value];
+  const volume=Math.max(20,Math.min(500,+el('vol').value||100)); el('vol').value=volume;
+  el('go').disabled=true; el('go').textContent='Searching…';
+  setTimeout(()=>{
+    const { weights } = searchRecipe(target);
+    const ml = weightsToMl(weights, volume);
+    const total = ml.reduce((a,c)=>a+c,0);
+    const mixed = mixToRgb(normalize(ml.map(v=>v||0)));
+    const finalErr = deltaE(mixed, target);
+
+    el('sw-target').style.background = rgbToHex(target);
+    el('sw-mixed').style.background  = rgbToHex(mixed);
+    el('hex-target').textContent = rgbToHex(target);
+    el('hex-mixed').textContent  = rgbToHex(mixed);
+
+    const cls = finalErr<5 ? 'good' : finalErr<10 ? 'fair' : 'poor';
+    el('badge').className = 'badge '+cls;
+    el('badge').textContent = finalErr<2?'Excellent':finalErr<5?'Good':finalErr<10?'Fair':'Poor';
+    el('de').textContent = finalErr.toFixed(1);
+
+    const maxMl = Math.max(...ml, 1);
+    el('recipe').innerHTML = BASES.map((b,i)=>{
+      const v=ml[i], zero=v<0.05;
+      return `<div class="rrow">
+        <div class="rkey"><span class="chip" style="background:${rgbToHex(b.rgb)}"></span>${b.key}</div>
+        <div class="rname"><span class="nm">${b.name}</span>
+          <div class="bar"><i style="width:${(v/maxMl*100).toFixed(1)}%;background:${rgbToHex(b.rgb)}"></i></div></div>
+        <div class="rml ${zero?'zero':''}">${zero?'—':v.toFixed(1)}<small>${zero?'':' ml'}</small></div>
+      </div>`;
+    }).join('');
+    el('total').innerHTML = `<b>${total.toFixed(1)} ml</b>`;
+    lastMl = ml.slice();
+    el('sendstatus').textContent=''; el('sendstatus').className='sendstatus';
+
+    const notes=[];
+    if (total < MIN_TOTAL_ML) notes.push(`Total ${total.toFixed(0)} ml is below the ${MIN_TOTAL_ML} ml minimum — accuracy drops at this volume.`);
+    if (finalErr >= 10) notes.push(`This target is likely outside the gamut of these 5 paints, or the base values need calibration.`);
+    el('notes').innerHTML = notes.map(n=>`<div class="note">${WARN_ICON}<span>${n}</span></div>`).join('');
+
+    el('result').style.display='block';
+    el('go').disabled=false; el('go').textContent='Compute recipe';
+    refreshSendButton();
+  }, 20);
+});
+
+function refreshSendButton(){
+  el('send').disabled = !lastMl || !!countdownTimer;
+}
+
+// --- Send with a 5-second cancel window (held on the phone) -----------------
+// Send starts a 5s countdown; the recipe is only sent to the ESP32 when it
+// reaches 0. Cancel during the countdown sends nothing at all.
+const CANCEL_SECS = 5;
+
+function clearCountdown(){
+  if (countdownTimer){ clearInterval(countdownTimer); countdownTimer=null; }
+  el('cancel').style.display='none';
+}
+
+el('send').addEventListener('click', () => {
+  if (!lastMl || countdownTimer) return;
+  let left = CANCEL_SECS;
+  el('cancel').style.display='block';
+  el('cancel').textContent = `Cancel (${left})`;
+  el('sendstatus').className='sendstatus busy';
+  el('sendstatus').textContent = `Starting in ${left}s… tap Cancel to stop.`;
+  refreshSendButton();
+  countdownTimer = setInterval(() => {
+    left--;
+    if (left > 0){
+      el('cancel').textContent = `Cancel (${left})`;
+      el('sendstatus').textContent = `Starting in ${left}s… tap Cancel to stop.`;
+    } else {
+      clearCountdown();
+      sendToMachine();
+    }
+  }, 1000);
+});
+
+el('cancel').addEventListener('click', () => {
+  clearCountdown();
+  el('sendstatus').className='sendstatus';
+  el('sendstatus').textContent = ' Cancelled — nothing was sent to the machine.';
+  refreshSendButton();
+});
+
+async function sendToMachine(){
+  if (!lastMl) return;
+  const [C,M,Y,K,W] = lastMl.map(v => (v||0).toFixed(1));
+  const total = lastMl.reduce((a,c)=>a+c,0);
+  el('sendstatus').className='sendstatus'; el('sendstatus').textContent='Sending…';
+  try {
+    const r = await fetch(`/recipe?C=${C}&M=${M}&Y=${Y}&K=${K}&W=${W}`, { cache:'no-store' });
+    if (!r.ok) throw new Error('HTTP '+r.status);
+    el('sendstatus').className='sendstatus ok';
+    el('sendstatus').textContent=`✓ Sent to ESP32 (${total.toFixed(1)} ml) — check the Serial Monitor.`;
+  } catch(e) {
+    el('sendstatus').className='sendstatus err';
+    el('sendstatus').textContent=`✗ Couldn’t reach the ESP32. Are you on the PaintMixer WiFi? (No ESP when testing on PC.)`;
+  } finally {
+    refreshSendButton();
+  }
+}
+</script>
+</body>
+</html>
