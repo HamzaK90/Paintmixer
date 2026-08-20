@@ -1,0 +1,10 @@
+# Normalize line endings so Windows and Linux clones stay identical
+* text=auto eol=lf
+
+# Arduino sketches
+*.ino text eol=lf
+
+# Binary — never touch
+*.jpg binary
+*.png binary
+*.pdf binary

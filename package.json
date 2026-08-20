@@ -1,0 +1,15 @@
+{
+  "name": "paintmixer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Offline tooling for the PaintMixer color calibration. The machine itself needs none of this — the ESP32 serves a plain HTML file with mixbox.js next to it.",
+  "license": "MIT",
+  "author": "Hamza K (HamzaK90)",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/HamzaK90/Paintmixer.git"
+  },
+  "devDependencies": {
+    "mixbox": "^2.0.0"
+  }
+}
