@@ -161,6 +161,6 @@ What it does not do:
 Original work — firmware, web app, documentation — is
 [MIT](LICENSE) licensed.
 
-⚠️ The bundled [Mixbox](https://scrtwpns.com/mixbox) library is **CC BY-NC 4.0
+The bundled [Mixbox](https://scrtwpns.com/mixbox) library is **CC BY-NC 4.0
 (non-commercial)**, which makes this project as a whole non-commercial as
 distributed. See [THIRD-PARTY.md](THIRD-PARTY.md).

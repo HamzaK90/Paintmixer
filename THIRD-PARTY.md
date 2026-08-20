@@ -17,7 +17,7 @@ It is committed into this repository rather than loaded from a CDN because the
 ESP32 serves the web app from its own WiFi access point with **no internet
 connection**. A remote script tag would simply fail to load on the machine.
 
-> **⚠️ Non-commercial.** Because Mixbox is CC BY-NC 4.0 and is distributed as
+> **Non-commercial.** Because Mixbox is CC BY-NC 4.0 and is distributed as
 > part of this repository, **this project as a whole may not be used
 > commercially** without obtaining a commercial Mixbox license.
 > Contact `mixbox@scrtwpns.com` for commercial terms.
